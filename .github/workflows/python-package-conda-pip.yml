@@ -73,6 +73,46 @@ jobs:
         run: |
           pytest panoptes/tests -v
 
+  # A real Nextflow run through the nf-weblog plugin (the Nextflow e2e test,
+  # which skips itself where nextflow isn't installed, like in the jobs above).
+  test-nextflow:
+    runs-on: ubuntu-latest
+    env:
+      NXF_VER: '26.10.8'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: setup.py
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Nextflow
+        run: |
+          curl -fsSL https://get.nextflow.io | bash
+          sudo mv nextflow /usr/local/bin/
+          nextflow -version
+
+      - name: Install panoptes
+        run: |
+          python -m pip install --upgrade pip
+          pip install '.[dev]'
+
+      - name: Run the Nextflow end-to-end test
+        # Fail rather than skip if nextflow is somehow missing here.
+        run: |
+          pytest panoptes/tests/e2e_test.py -m e2e -v -k nextflow -rs | tee e2e.log
+          ! grep -q SKIPPED e2e.log
+
   # Runs in parallel with the unit-test matrix (no `needs:`), so the slowest
   # job sets the wall time instead of the two adding up (#135).
   example-workflow:

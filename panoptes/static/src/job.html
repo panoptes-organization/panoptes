@@ -32,6 +32,44 @@
   </table>
 </div>
 
+{% if job.engine == 'nextflow' %}
+<div class="card">
+  <div class="card-header">task</div>
+  <table class="table table-responsive-sm table-outline mb-0">
+    <tbody>
+    <tr><th class="w-25">task</th><td>{{ job.msg or '-' }}</td></tr>
+    <tr><th>tag</th><td>{{ job.wildcards.tag or '-' }}</td></tr>
+    <tr><th>hash</th><td>{{ job.wildcards.hash or '-' }}</td></tr>
+    <tr><th>attempt</th><td>{{ job.wildcards.attempt or '-' }}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <div class="card-header">log path</div>
+  <table class="table table-responsive-sm table-outline mb-0">
+    <tbody>
+    {% for logs in job.log %}
+    <tr>
+      <td>
+        {{ logs }}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if job.shell_command %}
+<div class="card">
+  <div class="card-header">script</div>
+  <div class="card-body">
+    <pre class="mb-0">{{ job.shell_command.strip() }}</pre>
+  </div>
+</div>
+{% endif %}
+
+{% else %}
 <div class="card">
   <div class="card-header">input</div>
   <table class="table table-responsive-sm table-outline mb-0">
@@ -77,5 +115,7 @@
     </tbody>
   </table>
 </div>
+
+{% endif %}
 
 {% endblock %}

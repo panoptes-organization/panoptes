@@ -18,7 +18,7 @@ gunicorn --bind :5000 panoptes.app:app   # production WSGI entrypoint
 ```
 
 - **Isolated DB:** set `PANOPTES_DB_URL` (e.g. `sqlite:///./scratch.db?check_same_thread=False`) before starting the server or running scripts, to avoid touching the default `.panoptes.db`. PostgreSQL is supported too (`postgresql+psycopg2://...`, driver via `pip install '.[postgres]'`); setting `PANOPTES_TEST_DB_URL` makes the test suite run against that URL instead of its throwaway SQLite file — CI uses this to test against a real PostgreSQL.
-- **e2e tests** (`panoptes/tests/e2e_test.py`, marked `@pytest.mark.e2e`) spin up a real server subprocess and run Snakemake through the logger plugin. They auto-skip unless both `snakemake>=9` and `snakemake-logger-plugin-panoptes` are importable. Run explicitly with `pytest panoptes/tests/e2e_test.py -m e2e`.
+- **e2e tests** (`panoptes/tests/e2e_test.py`, marked `@pytest.mark.e2e`) spin up a real server subprocess and run Snakemake through the logger plugin. The Snakemake one auto-skips unless both `snakemake>=9` and `snakemake-logger-plugin-panoptes` are importable; the Nextflow one (runs `tests/fixtures/nextflow/main.nf` through `nf-weblog`) auto-skips unless `nextflow` (and Java) is on `PATH`, and has its own CI job (`test-nextflow`, pinned via `NXF_VER`). Run explicitly with `pytest panoptes/tests/e2e_test.py -m e2e`.
 - On macOS, port 5000 is often taken by the AirPlay Receiver; use another port.
 
 ## Architecture
@@ -51,7 +51,7 @@ Because event semantics are split across two repos, **changes to how events are 
 - `panoptes/routes/api.py` — the read/JSON + mutation API under `/api/...`, registered as a Flask blueprint. Also holds the template helpers registered as Jinja globals in `app.py` (`get_jobs`, `get_job`, `get_rule_progress`).
 - `panoptes/app.py` — page routes (Jinja) and the ingestion endpoints: the two Snakemake-plugin-facing ones (`/create_workflow`, `/update_workflow_status`) and Nextflow's `/nextflow/weblog`.
 - `panoptes/server_utilities/nextflow.py` — Nextflow weblog ingestion (see above).
-- `panoptes/static/src/*.html` — server-rendered templates extending `index.html` (a CoreUI/Bootstrap admin template). Frontend interactivity (delete/cancel/rename via AJAX to the API, sidebar toggle, per-table status filters, live updates that poll the JSON API and reload on change) lives in `panoptes/static/src/js/src/init.js`. Note CoreUI's own JS is **not** bundled, so behaviors like the sidebar hamburger are wired manually in `init.js`.
+- `panoptes/static/src/*.html` — server-rendered templates extending `index.html` (a CoreUI/Bootstrap admin template). Templates branch on `engine` where the engines differ (job page layout, "progress per rule/process"); Snakemake's layout must stay as it is. Frontend interactivity (delete/cancel/rename via AJAX to the API, sidebar toggle, per-table status filters and an engine filter shown only when both engines are present, live updates that poll the JSON API and reload on change) lives in `panoptes/static/src/js/src/init.js`. Note CoreUI's own JS is **not** bundled, so behaviors like the sidebar hamburger are wired manually in `init.js`.
 
 ## Sibling repos
 

@@ -220,6 +220,7 @@ class WorkflowJobs(Base):
                 "status": self.status,
                 "started_at": self.started_at,
                 "completed_at": self.completed_at,
+                "engine": (self.wf.engine if self.wf is not None else None) or 'snakemake',
                 }
 
     def job_done(self):

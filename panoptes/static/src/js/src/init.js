@@ -98,6 +98,7 @@ $( document ).ready(function() {
         });
         $('.dataTables_length').addClass('bs-select');
         addStatusFilter(table, t);
+        addEngineFilter(table, t);
 
     }
 
@@ -195,48 +196,63 @@ $( document ).ready(function() {
 });
 
 /* ------------------------------------------------------------------------- *
- * Status filter: a dropdown next to the search box of any table that has a
- * "Status" column, filtering rows to one status. Backed by DataTables' column
- * search, so the selection is kept in the saved table state (stateSave) and
- * survives the live-update reloads.
+ * Column filters: dropdowns next to the search box that filter a table's rows
+ * to one value of a column, found by its header text. Backed by DataTables'
+ * column search, so the selection is kept in the saved table state
+ * (stateSave) and survives the live-update reloads.
+ *  - "Status": on any table that has the column.
+ *  - "Engine": only once the table holds workflows of more than one engine.
  * ------------------------------------------------------------------------- */
 
-function addStatusFilter(table, tableElement) {
-    let statusIdx = -1;
+function addColumnFilter(table, tableElement, header, allLabel, minValues) {
+    let columnIdx = -1;
     $(tableElement).find('thead th').each(function (i) {
-        if ($(this).text().trim() === 'Status') {
-            statusIdx = i;
+        if ($(this).text().trim() === header) {
+            columnIdx = i;
         }
     });
-    if (statusIdx < 0) {
+    if (columnIdx < 0) {
         return;
     }
-    //collect the statuses that actually occur in this table
+    //collect the values that actually occur in this table
     let values = [];
-    table.column(statusIdx).nodes().each(function (cell) {
+    table.column(columnIdx).nodes().each(function (cell) {
         let value = $(cell).text().trim();
         if (value && values.indexOf(value) < 0) {
             values.push(value);
         }
     });
-    if (!values.length) {
+    if (values.length < minValues) {
+        //no dropdown: drop a filter left over in the saved state, which would
+        //otherwise hide rows with no way to undo it
+        if (table.column(columnIdx).search()) {
+            table.column(columnIdx).search('').draw();
+        }
         return;
     }
     values.sort();
     let select = $('<select class="form-control form-control-sm d-inline-block w-auto mr-3"></select>')
-        .append($('<option>').val('').text('All statuses'));
+        .append($('<option>').val('').text(allLabel));
     for (let value of values) {
         select.append($('<option>').val(value).text(value));
     }
     //restore a filter persisted in the saved table state
-    let current = table.column(statusIdx).search();
+    let current = table.column(columnIdx).search();
     if (current) {
         select.val(current);
     }
     select.on('change', function () {
-        table.column(statusIdx).search(this.value).draw();
+        table.column(columnIdx).search(this.value).draw();
     });
     $(tableElement).closest('.dataTables_wrapper').find('.dataTables_filter').prepend(select);
+}
+
+function addStatusFilter(table, tableElement) {
+    addColumnFilter(table, tableElement, 'Status', 'All statuses', 1);
+}
+
+function addEngineFilter(table, tableElement) {
+    addColumnFilter(table, tableElement, 'Engine', 'All engines', 2);
 }
 
 /* ------------------------------------------------------------------------- *

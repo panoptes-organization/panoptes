@@ -88,6 +88,10 @@ def _only_workflow(client):
     return workflows["workflows"][0]
 
 
+def _card(title: str) -> str:
+    return f'<div class="card-header">{title}</div>'
+
+
 def _jobs(client, wf_id):
     return client.get(f"/api/workflow/{wf_id}/jobs").get_json()["jobs"]
 
@@ -167,14 +171,29 @@ def test_successful_run_ends_done_with_its_tasks(client):
     assert "fastqc sample1.fq.gz" in job["shell_command"]
 
 
-def test_job_page_renders_for_a_nextflow_task(client):
+def test_pages_show_nextflow_runs_and_tasks(client):
     run_id = _start(client)
     _task(client, run_id, 1)
     wf_id = _only_workflow(client)["id"]
-    assert client.get(f"/workflow/{wf_id}").status_code == 200
-    page = client.get(f"/workflow/{wf_id}/job/1")
-    assert page.status_code == 200
-    assert b"FASTQC" in page.data
+
+    for url in ("/workflows/", f"/workflow/{wf_id}", f"/searchResults?q={RUN_NAME}"):
+        page = client.get(url)
+        assert page.status_code == 200
+        assert b"Nextflow" in page.data and b"Snakemake" not in page.data
+    assert b"progress per process" in client.get(f"/workflow/{wf_id}").data
+
+    page = client.get(f"/workflow/{wf_id}/job/1").get_data(as_text=True)
+    for text in ("FASTQC (sample1)", "ab/cdef01", "fastqc sample1.fq.gz", ".command.log",
+                 _card("task"), _card("log path"), _card("script")):
+        assert text in page
+    assert _card("input") not in page and _card("output") not in page
+
+
+def test_job_api_reports_the_engine(client):
+    run_id = _start(client)
+    _task(client, run_id, 1)
+    wf_id = _only_workflow(client)["id"]
+    assert client.get(f"/api/workflow/{wf_id}/job/1").get_json()["jobs"]["engine"] == "nextflow"
 
 
 def test_rule_progress_groups_tasks_by_process(client):
@@ -418,6 +437,26 @@ def test_long_names_and_scripts_are_stored_in_full(client):
 # --------------------------------------------------------------------------- #
 # Coexistence with Snakemake
 # --------------------------------------------------------------------------- #
+
+
+def test_snakemake_pages_are_unchanged_but_for_the_engine_label(client):
+    wf_id = client.get("/create_workflow?workflow_id=rnaseq").get_json()["id"]
+    client.post("/update_workflow_status", data={
+        "msg": '{"level": "job_info", "jobid": 1, "name": "bwa_map", "input": ["a.fq"], '
+               '"output": ["a.bam"], "log": ["a.log"], "wildcards": {"sample": "a"}, '
+               '"is_checkpoint": false}',
+        "timestamp": "now", "id": wf_id})
+
+    for url in ("/workflows/", f"/workflow/{wf_id}"):
+        page = client.get(url).data
+        assert b"Snakemake" in page and b"Nextflow" not in page
+    assert b"progress per rule" in client.get(f"/workflow/{wf_id}").data
+
+    page = client.get(f"/workflow/{wf_id}/job/1").get_data(as_text=True)
+    for text in (_card("input"), "a.fq", _card("output"), "a.bam", _card("log path"), "a.log"):
+        assert text in page
+    assert _card("task") not in page and _card("script") not in page
+    assert client.get(f"/api/workflow/{wf_id}/job/1").get_json()["jobs"]["engine"] == "snakemake"
 
 
 def test_snakemake_workflows_report_the_snakemake_engine(client):

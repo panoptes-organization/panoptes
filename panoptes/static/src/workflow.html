@@ -9,6 +9,7 @@
     <tr>
       <th class="text-center">Id</th>
       <th class="text-center">Name</th>
+      <th class="text-center">Engine</th>
       <th class="text-center">Date</th>
       <th class="text-center">Steps</th>
       <th class="text-center">Actions</th>
@@ -21,6 +22,9 @@
       </td>
       <td class="text-center">
         {{ workflow.name }}
+      </td>
+      <td class="text-center">
+        <span class="badge badge-light border">{{ 'Nextflow' if workflow.engine == 'nextflow' else 'Snakemake' }}</span>
       </td>
       <td class="text-center">
         <a> {{ workflow.started_at|formatdatetime }} </a>
@@ -55,7 +59,7 @@
 {% if rules %}
 <div class="card">
   <div class="card-header">
-    progress per rule
+    progress per {{ 'process' if workflow.engine == 'nextflow' else 'rule' }}
     <span class="float-right small text-muted">
       <span class="badge badge-success">&nbsp;</span> Done
       <span class="badge badge-info">&nbsp;</span> Running
