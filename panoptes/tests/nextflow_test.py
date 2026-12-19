@@ -344,6 +344,26 @@ def test_resume_does_not_wipe_a_run_that_still_looks_running(client):
     assert len(_jobs(client, old["id"])) == 1
 
 
+def test_resume_reuses_an_entry_that_went_silent(client):
+    # The previous run was killed (kill -9) and never reported back; nobody
+    # has looked at it since, so it was never flipped to Stale by a read.
+    from datetime import datetime, timedelta
+
+    from panoptes.database import db_session
+    from panoptes.models import Workflows
+
+    run_id = _start(client)
+    _task(client, run_id, 1)
+    wf = db_session.query(Workflows).first()
+    wf.updated_at = datetime.now() - timedelta(hours=100)
+    db_session.commit()
+
+    _start(client, run_id, run_name="jolly_curie")
+    wf = _only_workflow(client)
+    assert wf["status"] == "Running"
+    assert _jobs(client, wf["id"]) == []
+
+
 def test_renaming_a_run_does_not_detach_its_events(client):
     run_id = _start(client)
     wf_id = _only_workflow(client)["id"]

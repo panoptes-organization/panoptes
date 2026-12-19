@@ -32,7 +32,7 @@ import uuid
 
 from panoptes.database import db_session
 from panoptes.models import Workflows, WorkflowJobs
-from panoptes.server_utilities.db_queries import reset_db_workflow
+from panoptes.server_utilities.db_queries import reconcile_stale_workflows, reset_db_workflow
 
 ENGINE = 'nextflow'
 
@@ -75,6 +75,10 @@ def ingest_weblog_event(payload):
     run_id = str(run_id)
     run_name = payload.get('runName')
 
+    if event == 'started':
+        # Like /create_workflow: let a long-silent Running entry become Stale
+        # first, so resuming a run that was killed can still reuse its entry.
+        reconcile_stale_workflows()
     wf = _find_run(run_id)
     if event == 'started':
         wf = _start_run(wf, run_id, run_name)
