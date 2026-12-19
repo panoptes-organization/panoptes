@@ -44,8 +44,42 @@ def _migrate(target_engine=None):
     # added since to be bolted on here.
     target_engine = target_engine if target_engine is not None else engine
     inspector = inspect(target_engine)
-    if 'workflows' in inspector.get_table_names():
+    tables = set(inspector.get_table_names())
+    if 'workflows' in tables:
         columns = {c['name'] for c in inspector.get_columns('workflows')}
-        if 'updated_at' not in columns:
-            with target_engine.begin() as conn:
-                conn.execute(text('ALTER TABLE workflows ADD COLUMN updated_at DATETIME'))
+        added = {
+            # since 1.2.0
+            'updated_at': 'DATETIME' if target_engine.dialect.name == 'sqlite' else 'TIMESTAMP',
+            # since 2.0.0 (Nextflow support)
+            'engine': 'VARCHAR(20)',
+            'external_id': 'VARCHAR(100)',
+        }
+        with target_engine.begin() as conn:
+            for name, sql_type in added.items():
+                if name not in columns:
+                    conn.execute(text(f'ALTER TABLE workflows ADD COLUMN {name} {sql_type}'))
+    _widen_text_columns(target_engine, inspector, tables)
+
+
+# Free-text columns that were fixed-length VARCHARs before 2.0.0 and are TEXT
+# since. SQLite never enforces VARCHAR lengths, but PostgreSQL rejects longer
+# values, which silently dropped events with e.g. long shell commands.
+_TEXT_COLUMNS = {
+    'workflow_jobs': ('msg', 'name', 'input', 'output', 'log', 'wildcards', 'shell_command'),
+    'workflow_messages': ('msg',),
+}
+
+
+def _widen_text_columns(target_engine, inspector, tables):
+    if target_engine.dialect.name != 'postgresql':
+        # SQLite ignores the length anyway; other databases would need their
+        # own ALTER syntax and are left as they are.
+        return
+    with target_engine.begin() as conn:
+        for table, wanted in _TEXT_COLUMNS.items():
+            if table not in tables:
+                continue
+            for column in inspector.get_columns(table):
+                if column['name'] in wanted and getattr(column['type'], 'length', None):
+                    conn.execute(text(
+                        f'ALTER TABLE {table} ALTER COLUMN {column["name"]} TYPE TEXT'))

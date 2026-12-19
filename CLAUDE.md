@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Panoptes is a Flask web app that monitors Snakemake workflows in real time. It stores workflow/job state in SQLite and serves both a server-rendered UI and a JSON API. It is the `panoptes-ui` package on PyPI/bioconda.
+Panoptes is a Flask web app that monitors Snakemake and Nextflow workflows in real time. It stores workflow/job state in SQLite and serves both a server-rendered UI and a JSON API. It is the `panoptes-ui` package on PyPI/bioconda.
 
 ## Commands
 
@@ -38,11 +38,19 @@ Because event semantics are split across two repos, **changes to how events are 
 - Re-registering a known `workflow_id` (`GET /create_workflow?workflow_id=...`) resets and reuses the entry **only if the previous run is in a finished state** (incl. `Stale`). A still-`Running` entry is protected the same way as for delete: the new run gets a fresh suffixed entry (`<id>-<8 hex chars>`) instead of wiping a possibly-live run's history. Ctrl+C/failed runs end as `Error` (terminal), so normal restarts reuse the id without extra steps.
 - Every ingested event touches `workflows.updated_at`; the read paths flip `Running` workflows silent for more than `PANOPTES_STALE_HOURS` (default 48, `0` disables) to `Stale` — reversible: the next event revives them to `Running`. `Stale` (unlike `Running`) is deletable.
 
+**Nextflow has its own, separate ingestion path** (since 2.0.0). Nextflow's `nf-weblog` plugin POSTs one JSON event per request to `POST /nextflow/weblog`; there is no registration call, so the endpoint finds or creates the workflow itself, keyed by Nextflow's `runId` stored in `Workflows.external_id` (with `engine = 'nextflow'`), never by the renamable `name`. The dispatcher is `panoptes/server_utilities/nextflow.py::ingest_weblog_event`, deliberately kept apart from `maintain_jobs` so the Snakemake path is untouched. Nextflow 26.x removed the `-with-weblog` CLI flag; the plugin is enabled in `nextflow.config` (`plugins { id 'nf-weblog' }` + `weblog { enabled = true; url = ... }`). Real captured event streams live in `panoptes/tests/fixtures/nextflow/`. Semantics that differ from Snakemake:
+- A `FAILED` task (`process_completed`) only marks its job `Error`: with `errorStrategy 'retry'`/`'ignore'` the run continues, and a retry is a new `task_id`. The workflow becomes `Error` only on `completed` with `success: false` (Nextflow then also sends a bare `error` event).
+- No fixed total: counts are recomputed from the job rows (`Workflows.set_counts`, which never flips status), and the workflow is `Done` only on a successful `completed`. Failed attempts of a successful run are excluded from its final total.
+- `-resume` keeps the `runId` (the run name changes), so a resumed run reuses its finished entry; a still-`Running` entry is never wiped (a new row with the same `runId` is created, and events go to the newest). Events arriving without a `started` event create the run.
+- Job field mapping: `name` = process (so per-rule progress groups by process), `msg` = task name, `wildcards` = `{tag, hash, attempt}`, `log` = `[<workdir>/.command.log]`, `shell_command` = script.
+- `/create_workflow` never reuses a Nextflow row that shares its name (it gets the suffixed entry).
+
 **Layers:**
 - `panoptes/models.py` — SQLAlchemy models `Workflows`, `WorkflowJobs`, `WorkflowMessages`, plus their state-transition methods (`edit_workflow`, `mark_finished`, `set_error`, `set_cancelled`, `job_done`, `restart`, …). State changes live on the models; query/orchestration lives in `db_queries.py`.
-- `panoptes/database.py` — binds the SQLAlchemy engine to `PANOPTES_DB_URL` **at import time**. Anything that needs an isolated DB (tests, scripts) must set the env var *before* importing `panoptes` — see `panoptes/tests/conftest.py`. There is no Alembic: columns added to existing tables must be bolted on in `_migrate()` (`create_all` only creates missing tables).
+- `panoptes/database.py` — binds the SQLAlchemy engine to `PANOPTES_DB_URL` **at import time**. Anything that needs an isolated DB (tests, scripts) must set the env var *before* importing `panoptes` — see `panoptes/tests/conftest.py`. There is no Alembic: columns added to existing tables must be bolted on in `_migrate()` (`create_all` only creates missing tables). The free-text job/message columns are `TEXT` since 2.0.0 (PostgreSQL enforces `VARCHAR` lengths and used to reject long shell commands); `_migrate()` widens older PostgreSQL databases.
 - `panoptes/routes/api.py` — the read/JSON + mutation API under `/api/...`, registered as a Flask blueprint. Also holds the template helpers registered as Jinja globals in `app.py` (`get_jobs`, `get_job`, `get_rule_progress`).
-- `panoptes/app.py` — page routes (Jinja) and the two plugin-facing ingestion endpoints (`/create_workflow`, `/update_workflow_status`).
+- `panoptes/app.py` — page routes (Jinja) and the ingestion endpoints: the two Snakemake-plugin-facing ones (`/create_workflow`, `/update_workflow_status`) and Nextflow's `/nextflow/weblog`.
+- `panoptes/server_utilities/nextflow.py` — Nextflow weblog ingestion (see above).
 - `panoptes/static/src/*.html` — server-rendered templates extending `index.html` (a CoreUI/Bootstrap admin template). Frontend interactivity (delete/cancel/rename via AJAX to the API, sidebar toggle, per-table status filters, live updates that poll the JSON API and reload on change) lives in `panoptes/static/src/js/src/init.js`. Note CoreUI's own JS is **not** bundled, so behaviors like the sidebar hamburger are wired manually in `init.js`.
 
 ## Sibling repos
