@@ -46,6 +46,11 @@ no Python environment to set up:
 docker run -p 5000:5000 ghcr.io/panoptes-organization/panoptes:latest
 ```
 
+> 🍎 **On macOS**, port 5000 is usually taken by the AirPlay Receiver, and
+> http://127.0.0.1:5000 then shows an AirPlay `403` page instead of panoptes.
+> Map another port instead, e.g. `docker run -p 5001:5000 ...`, and use
+> `5001` in the addresses below.
+
 Then open http://127.0.0.1:5000. From here, point a Snakemake 9 workflow at it
 with `--logger panoptes` (see [Snakemake 9 support](#snakemake-9-support)), or
 a Nextflow run with its weblog plugin (see [Nextflow support](#nextflow-support)),
@@ -125,6 +130,9 @@ Because `0.0.0.0` means every interface, the server is reachable from other mach
 ```bash
 panoptes --ip 127.0.0.1
 ```
+
+To use another port, pass `--port` (e.g. `panoptes --port 5001`); on macOS,
+port 5000 is usually taken by the AirPlay Receiver.
 
 The running version is shown in the web UI under **About** (and is available programmatically as `panoptes.__version__`).
 
@@ -375,6 +383,7 @@ plugins {
 weblog {
   enabled = true
   url = 'http://127.0.0.1:5000/nextflow/weblog'
+  includeCached = true
 }
 ```
 
@@ -389,6 +398,10 @@ separate file passed with `nextflow run main.nf -c panoptes.config`, which
 leaves the pipeline's own configuration untouched. On Nextflow versions that
 still have the `-with-weblog` command-line option, the plugin configuration can
 be replaced by `nextflow run main.nf -with-weblog http://127.0.0.1:5000/nextflow/weblog`.
+
+To try it with a ready-made pipeline, use
+[nextflow_example_workflow](https://github.com/panoptes-organization/nextflow_example_workflow),
+which is already configured this way.
 
 ### How a Nextflow run appears in panoptes
 
@@ -417,8 +430,9 @@ entry keeps its name. If the previous run still shows `Running`, its history
 is kept and the resumed run gets an entry of its own, as with
 [Snakemake re-runs](#re-runs-under-a-stable-id).
 
-Tasks that `-resume` skips are only reported when the plugin is asked to with
-`includeCached = true` in the `weblog` block; they then appear as `Done` jobs.
+Tasks that `-resume` skips are reported because of `includeCached = true` in
+the `weblog` block above, and appear as `Done` jobs; without it, they are left
+out of the resumed run.
 
 ### Notes
 
