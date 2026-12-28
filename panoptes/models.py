@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Boolean
+from sqlalchemy import Column, Integer, String, Text, ForeignKey, DateTime, Boolean
 from panoptes.database import Base
 from sqlalchemy.orm import relationship
 from datetime import datetime
@@ -28,10 +28,19 @@ class Workflows(Base):
     started_at = Column(DateTime)
     completed_at = Column(DateTime)
     updated_at = Column(DateTime)
+    # Which workflow engine reports this run: 'snakemake' or 'nextflow'. Rows
+    # created before 2.0.0 have NULL here and are Snakemake runs.
+    engine = Column(String(20))
+    # The engine's own stable run identifier, used to route incoming events to
+    # this row independently of its (user-renamable) name. Nextflow: runId.
+    # Unused for Snakemake, whose plugin addresses workflows by numeric id.
+    external_id = Column(String(100), index=True)
 
-    def __init__(self, name=None, status=None):
+    def __init__(self, name=None, status=None, engine='snakemake', external_id=None):
         self.name = name
         self.status = status
+        self.engine = engine
+        self.external_id = external_id
         self.done = 0
         self.total = 1
         self.started_at = datetime.now()
@@ -49,6 +58,7 @@ class Workflows(Base):
                 "started_at": self.started_at,
                 "completed_at": self.completed_at,
                 "updated_at": self.updated_at,
+                "engine": self.engine or 'snakemake',
                 }
 
     def edit_workflow(self, done, total):
@@ -57,6 +67,15 @@ class Workflows(Base):
         if done == total:
             self.status = 'Done'
             self.completed_at = datetime.now()
+
+    def set_counts(self, done, total):
+        # Update the job counts without deciding completion. Nextflow grows its
+        # DAG as it runs, so "every task submitted so far has finished" does not
+        # mean the run is over; Nextflow workflows only become Done on their
+        # `completed` event. `total` is kept >= 1 so the progress bar can't
+        # divide by zero.
+        self.done = done
+        self.total = max(total, 1)
 
     def set_error(self):
         self.status = 'Error'
@@ -105,9 +124,10 @@ class Workflows(Base):
 
 class WorkflowMessages(Base):
     __tablename__ = 'workflow_messages'
+    # msg holds whole JSON-encoded events, so it is TEXT (see WorkflowJobs).
     id = Column(Integer, primary_key=True)
     wf_id = Column(Integer, ForeignKey('workflows.id'))
-    msg = Column(String(100), unique=False)
+    msg = Column(Text, unique=False)
     status = Column(String(30), unique=False)
 
     wf = relationship("Workflows", foreign_keys=[wf_id])
@@ -130,17 +150,20 @@ class WorkflowMessages(Base):
 
 class WorkflowJobs(Base):
     __tablename__ = 'workflow_jobs'
+    # The free-text columns are TEXT: rule/process names, file lists and shell
+    # commands routinely exceed any fixed VARCHAR length, which PostgreSQL
+    # (unlike SQLite) enforces. Older databases are widened in _migrate().
     id = Column(Integer, primary_key=True)
     jobid = Column(Integer, unique=False)
     wf_id = Column(Integer, ForeignKey('workflows.id'))
-    msg = Column(String(100), unique=False)
-    name = Column(String(30), unique=False)
-    input = Column(String(500), unique=False)
-    output = Column(String(500), unique=False)
-    log = Column(String(100), unique=False)
-    wildcards = Column(String(100), unique=False)
+    msg = Column(Text, unique=False)
+    name = Column(Text, unique=False)
+    input = Column(Text, unique=False)
+    output = Column(Text, unique=False)
+    log = Column(Text, unique=False)
+    wildcards = Column(Text, unique=False)
     is_checkpoint = Column(Boolean, unique=False)
-    shell_command = Column(String(100), unique=False)
+    shell_command = Column(Text, unique=False)
     status = Column(String(30), unique=False)
     started_at = Column(DateTime)
     completed_at = Column(DateTime)
@@ -197,6 +220,7 @@ class WorkflowJobs(Base):
                 "status": self.status,
                 "started_at": self.started_at,
                 "completed_at": self.completed_at,
+                "engine": (self.wf.engine if self.wf is not None else None) or 'snakemake',
                 }
 
     def job_done(self):

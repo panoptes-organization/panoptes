@@ -20,7 +20,7 @@ setuptools.setup(
     license='MIT',
     author='panoptes-organization',
     author_email='georgekostoulas@gmail.com, agardelakos@gmail.com, fgypas@gmail.com, gntalaperas@gmail.com, dimitris.afe@gmail.com, rekoumisd@gmail.com, vsochat@stanford.edu',
-    description="panoptes: monitor computational workflows in real time",
+    description="panoptes: monitor Snakemake and Nextflow workflows in real time",
     long_description=long_description,
     long_description_content_type="text/markdown",
     packages=setuptools.find_packages(),

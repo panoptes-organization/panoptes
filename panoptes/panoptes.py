@@ -21,6 +21,9 @@ Used by the snakemake-logger-plugin-panoptes plugin:
   GET    /create_workflow                         register a workflow
   POST   /update_workflow_status                  ingest a workflow event
 
+Used by Nextflow's nf-weblog plugin (weblog.url = 'http://<host>:<port>/nextflow/weblog'):
+  POST   /nextflow/weblog                         ingest a weblog event
+
 Environment variables:
   PANOPTES_DB_URL          database URL [Default: sqlite:///.panoptes.db]
   PANOPTES_STALE_HOURS     hours of silence before a Running workflow is
@@ -30,7 +33,7 @@ Environment variables:
 
 def build_parser():
     parser = ArgumentParser(
-        description="panoptes: monitor computational workflows in real-time",
+        description="panoptes: monitor Snakemake and Nextflow workflows in real-time",
         epilog=_API_EPILOG,
         formatter_class=RawTextHelpFormatter
     )

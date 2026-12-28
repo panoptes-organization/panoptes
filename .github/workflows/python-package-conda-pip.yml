@@ -73,6 +73,46 @@ jobs:
         run: |
           pytest panoptes/tests -v
 
+  # A real Nextflow run through the nf-weblog plugin (the Nextflow e2e test,
+  # which skips itself where nextflow isn't installed, like in the jobs above).
+  test-nextflow:
+    runs-on: ubuntu-latest
+    env:
+      NXF_VER: '26.10.8'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: setup.py
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Nextflow
+        run: |
+          curl -fsSL https://get.nextflow.io | bash
+          sudo mv nextflow /usr/local/bin/
+          nextflow -version
+
+      - name: Install panoptes
+        run: |
+          python -m pip install --upgrade pip
+          pip install '.[dev]'
+
+      - name: Run the Nextflow end-to-end test
+        # Fail rather than skip if nextflow is somehow missing here.
+        run: |
+          pytest panoptes/tests/e2e_test.py -m e2e -v -k nextflow -rs | tee e2e.log
+          ! grep -q SKIPPED e2e.log
+
   # Runs in parallel with the unit-test matrix (no `needs:`), so the slowest
   # job sets the wall time instead of the two adding up (#135).
   example-workflow:
@@ -130,22 +170,151 @@ jobs:
         working-directory: example_workflow
         run: bash run_local.sh
 
-      - name: Verify panoptes captured the run
+      - name: Run it with a retried job (simulate_retry)
+        working-directory: example_workflow
+        run: bash run_local.sh --forceall --config simulate_retry=True
+
+      - name: Run it with a failing job (simulate_failure)
+        working-directory: example_workflow
         run: |
-          curl -sS http://127.0.0.1:5000/api/workflows | tee workflows.json
-          python -c "
+          if bash run_local.sh --forceall --config simulate_failure=True; then
+            echo "expected the run to fail"; exit 1
+          fi
+
+      - name: Verify panoptes captured the runs
+        run: |
+          python - <<'PY'
           import json
-          data = json.load(open('workflows.json'))
-          assert data['count'] == 1, data
-          wf = data['workflows'][0]
-          assert wf['status'] == 'Done', wf
-          assert wf['jobs_done'] == wf['jobs_total'] > 0, wf
-          print('panoptes recorded workflow OK')
-          "
+          import urllib.request
+
+          def get(path):
+              with urllib.request.urlopen('http://127.0.0.1:5000' + path) as r:
+                  return json.load(r)
+
+          data = get('/api/workflows')
+          print(json.dumps(data, indent=2))
+          wfs = sorted(data['workflows'], key=lambda w: w['id'])
+          assert data['count'] == 3, data
+          assert all(w['engine'] == 'snakemake' for w in wfs), wfs
+          ok, retry, failed = wfs
+
+          # normal run: all 14 jobs done
+          assert ok['status'] == 'Done' and ok['jobs_done'] == ok['jobs_total'] == 14, ok
+
+          # retried job: Snakemake restarts the same job, so the run still
+          # ends Done with 14/14 and the job is not duplicated
+          assert retry['status'] == 'Done' and retry['jobs_done'] == retry['jobs_total'] == 14, retry
+          assert len(get('/api/workflow/%d/jobs' % retry['id'])['jobs']) == 14
+
+          # failing job: the run ends as Error, with that job marked Error
+          assert failed['status'] == 'Error', failed
+          jobs = get('/api/workflow/%d/jobs' % failed['id'])['jobs']
+          assert [(j['name'], j['status']) for j in jobs].count(('HTSeq_count', 'Error')) == 1, jobs
+
+          print('panoptes recorded the Snakemake runs OK')
+          PY
 
       - name: Upload panoptes log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: panoptes-log
+          path: panoptes.log
+
+  # The Nextflow counterpart of example-workflow: runs the Nextflow example
+  # workflow against a real panoptes server, through nf-weblog.
+  example-workflow-nextflow:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone the Nextflow example workflow
+        run: |
+          git clone --depth 1 \
+            https://github.com/panoptes-organization/nextflow_example_workflow.git \
+            example_workflow_nextflow
+
+      - name: Cache the per-process conda envs
+        # Nextflow builds the samtools/htseq/coreutils envs under work/conda;
+        # reuse them until envs/*.yaml change.
+        uses: actions/cache@v4
+        with:
+          path: example_workflow_nextflow/work/conda
+          key: nextflow-conda-envs-${{ runner.os }}-${{ hashFiles('example_workflow_nextflow/envs/*.yaml') }}
+
+      - name: Create the workflow's conda env (Nextflow, Java)
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          environment-file: example_workflow_nextflow/environment.yml
+          activate-environment: panoptes-nextflow-example
+
+      - name: Install panoptes from source
+        run: pip install .
+
+      - name: Start panoptes server
+        run: |
+          panoptes --ip 127.0.0.1 --port 5000 > panoptes.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:5000/api/service-info && break
+            sleep 0.5
+          done
+
+      - name: Run the example workflow
+        working-directory: example_workflow_nextflow
+        run: bash run_local.sh
+
+      - name: Run it with a retried task (--simulate_retry)
+        working-directory: example_workflow_nextflow
+        run: bash run_local.sh --simulate_retry
+
+      - name: Run it with a failing task (--simulate_failure)
+        working-directory: example_workflow_nextflow
+        run: |
+          if bash run_local.sh --simulate_failure; then
+            echo "expected the run to fail"; exit 1
+          fi
+
+      - name: Verify panoptes captured the runs
+        run: |
+          python - <<'PY'
+          import json
+          import urllib.request
+
+          def get(path):
+              with urllib.request.urlopen('http://127.0.0.1:5000' + path) as r:
+                  return json.load(r)
+
+          data = get('/api/workflows')
+          print(json.dumps(data, indent=2))
+          wfs = sorted(data['workflows'], key=lambda w: w['id'])
+          assert data['count'] == 3, data
+          assert all(w['engine'] == 'nextflow' for w in wfs), wfs
+          ok, retry, failed = wfs
+
+          # normal run: 13 tasks, all done
+          assert ok['status'] == 'Done' and ok['jobs_done'] == ok['jobs_total'] == 13, ok
+
+          # retried task: the failed attempt is kept as an Error job, but the
+          # run still succeeds with 13/13
+          assert retry['status'] == 'Done' and retry['jobs_done'] == retry['jobs_total'] == 13, retry
+          jobs = get('/api/workflow/%d/jobs' % retry['id'])['jobs']
+          assert len(jobs) == 14, len(jobs)
+          assert [j['status'] for j in jobs].count('Error') == 1, jobs
+
+          # failing task: the run ends as Error
+          assert failed['status'] == 'Error', failed
+
+          print('panoptes recorded the Nextflow runs OK')
+          PY
+
+      - name: Upload panoptes log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: panoptes-log-nextflow
           path: panoptes.log

@@ -11,6 +11,7 @@
         <th >Name
 
         </th>
+        <th class="text-center">Engine</th>
         <th class="text-center">Status</th>
         <th class="text-center">Date</th>
         <th class="text-center">Current jobs</th>
@@ -25,6 +26,9 @@
         </td>
         <td class="nameColumn">
           <a href='/workflow/{{ wf.id }}'> {{ wf.name }} </a>
+        </td>
+        <td>
+          <span class="badge badge-light border">{{ 'Nextflow' if wf.engine == 'nextflow' else 'Snakemake' }}</span>
         </td>
         <td>
           <span class="badge badge-{{ 'success' if wf.status=='Done' else ('danger' if wf.status=='Error' else ('info' if wf.status=='Running' else ('warning' if wf.status=='Cancelled' else ('secondary' if wf.status=='Stale' else 'light text-dark'))))}}"> {{ wf.status }} </span>

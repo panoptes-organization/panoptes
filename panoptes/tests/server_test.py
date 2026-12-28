@@ -200,6 +200,23 @@ def test_job_info_then_job_finished_marks_job_done(client):
     assert job["shell_command"] == "bwa mem ..."
 
 
+def test_long_rule_names_and_shell_commands_are_stored_in_full(client):
+    # These exceed the pre-2.0 VARCHAR columns, which PostgreSQL enforces.
+    wf_id = client.get("/create_workflow").get_json()["id"]
+    shellcmd = "bwa mem ref.fa " + " ".join(f"sample_{i}.fq" for i in range(60))
+    _post_event(client, wf_id, {
+        "level": "job_info", "jobid": 1, "name": "align_reads_with_bwa_mem_and_sort",
+        "input": [f"samples/sample_{i}.fq" for i in range(60)], "output": ["a.bam"],
+        "log": [f"logs/{'x' * 120}.log"], "wildcards": {"sample": "y" * 120},
+        "is_checkpoint": False, "shellcmd": shellcmd,
+    })
+    job = client.get(f"/api/workflow/{wf_id}/jobs").get_json()["jobs"][0]
+    assert job["name"] == "align_reads_with_bwa_mem_and_sort"
+    assert job["shell_command"] == shellcmd
+    assert len(job["input"]) == 60
+    assert job["wildcards"] == {"sample": "y" * 120}
+
+
 def test_progress_event_updates_workflow_counts(client):
     wf_id = client.get("/create_workflow").get_json()["id"]
     assert _post_event(client, wf_id, {"level": "progress", "done": 3, "total": 10}).status_code == 200
@@ -453,6 +470,7 @@ def test_cli_help_lists_api_endpoints():
         "/api/workflow/<id>/cancel",
         "/create_workflow",
         "/update_workflow_status",
+        "/nextflow/weblog",
         "PANOPTES_STALE_HOURS",
     ):
         assert endpoint in help_text
@@ -554,6 +572,53 @@ def test_migration_adds_updated_at_to_legacy_db(tmp_path):
     assert "updated_at" in columns
 
     _migrate(legacy)  # running it again must be a no-op, not an error
+
+
+def test_migration_adds_engine_columns_to_pre_2_0_db(tmp_path):
+    # 2.0.0 added workflows.engine/external_id (Nextflow support). Existing
+    # Snakemake rows keep NULL there and still read back as Snakemake runs.
+    from sqlalchemy import create_engine, inspect, text
+
+    from panoptes.database import _migrate
+
+    legacy = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with legacy.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE workflows (id INTEGER PRIMARY KEY, name VARCHAR(50), "
+            "status VARCHAR(30), done INTEGER, total INTEGER, "
+            "started_at DATETIME, completed_at DATETIME, updated_at DATETIME)"
+        ))
+        conn.execute(text("INSERT INTO workflows (name, status) VALUES ('old', 'Done')"))
+
+    _migrate(legacy)
+    columns = {c["name"] for c in inspect(legacy).get_columns("workflows")}
+    assert {"engine", "external_id"} <= columns
+    _migrate(legacy)
+
+    from panoptes.models import Workflows
+    with legacy.connect() as conn:
+        row = conn.execute(text("SELECT engine FROM workflows")).one()
+    assert row.engine is None
+    assert Workflows(name="old").get_workflow()["engine"] == "snakemake"
+
+
+def test_migration_widens_varchar_job_columns_on_postgresql():
+    # Pre-2.0 PostgreSQL databases have VARCHAR job columns that reject long
+    # shell commands; _migrate() turns them into TEXT. Only meaningful (and
+    # only run) when the suite runs against PostgreSQL (PANOPTES_TEST_DB_URL).
+    import pytest
+    from sqlalchemy import inspect, text
+
+    from panoptes.database import _migrate, engine
+
+    if engine.dialect.name != "postgresql":
+        pytest.skip("VARCHAR lengths are only enforced on PostgreSQL")
+
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE workflow_jobs ALTER COLUMN shell_command TYPE VARCHAR(100)"))
+    _migrate()
+    column = {c["name"]: c for c in inspect(engine).get_columns("workflow_jobs")}["shell_command"]
+    assert getattr(column["type"], "length", None) is None
 
 
 def test_init_db_survives_losing_the_create_all_race(client, monkeypatch):

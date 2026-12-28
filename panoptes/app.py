@@ -13,6 +13,7 @@ from panoptes.models import Workflows
 from panoptes.routes import *
 from panoptes.schema_forms import SnakemakeUpdateForm
 from panoptes.server_utilities.db_queries import maintain_jobs, get_db_workflow_by_name, reset_db_workflow, reconcile_stale_workflows
+from panoptes.server_utilities.nextflow import ingest_weblog_event
 
 app = Flask(__name__, template_folder="static/src/")
 app.config['TEMPLATES_AUTO_RELOAD'] = True
@@ -124,7 +125,7 @@ def create_workflow():
             reconcile_stale_workflows()
             existing = get_db_workflow_by_name(workflow_id)
             if existing is not None:
-                if existing.status == 'Running':
+                if existing.status == 'Running' or existing.engine == 'nextflow':
                     # Restart protection (#153): never wipe a workflow that
                     # still looks live — reusing its id here would silently
                     # delete the run's history, and if it *is* live (an id
@@ -133,7 +134,9 @@ def create_workflow():
                     # suffixed entry instead. To restart under the original
                     # id, cancel the old run first
                     # (POST /api/workflow/<id>/cancel), mirroring the
-                    # cancel-before-delete rule.
+                    # cancel-before-delete rule. A Nextflow run that happens
+                    # to share the name is never reused either: it belongs to
+                    # another engine's run.
                     workflow_id = f"{workflow_id}-{uuid.uuid4().hex[:8]}"
                 else:
                     # Terminal (Done/Error/Cancelled/No Execution) or Stale:
@@ -169,6 +172,24 @@ def update_status():
     except Exception:
         # Don't fail the whole pipeline on a single unparseable event — log it
         # server-side and keep going.
+        traceback.print_exc()
+    return "ok"
+
+
+@app.route('/nextflow/weblog', methods=['POST'])
+def nextflow_weblog():
+    # Target of Nextflow's nf-weblog plugin (`weblog.url` in nextflow.config;
+    # `-with-weblog <url>` on Nextflow versions that still have it). It sends
+    # one JSON event per request and ignores the response, so anything that
+    # parses as JSON gets a 200: an event panoptes can't use is dropped rather
+    # than reported as an error.
+    payload = request.get_json(silent=True, force=True)
+    if not isinstance(payload, dict):
+        return jsonify({"errors": {"body": "expected a JSON object"}}), 400
+    try:
+        ingest_weblog_event(payload)
+    except Exception:
+        db_session.rollback()
         traceback.print_exc()
     return "ok"
 

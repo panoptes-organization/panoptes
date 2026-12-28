@@ -6,14 +6,18 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/panoptes-ui.svg)](https://pypi.org/project/panoptes-ui/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE.md)
 
-**👁️ panoptes is a real-time dashboard for [Snakemake](https://snakemake.readthedocs.io/en/stable/) workflows** — see every running pipeline, which jobs are done, running, or failed, and drill into any one of them, all from a browser instead of `tail -f` on a log file.
+**👁️ panoptes is a real-time dashboard for [Snakemake](https://snakemake.readthedocs.io/en/stable/) and [Nextflow](https://www.nextflow.io/) workflows** — see every running pipeline, which jobs are done, running, or failed, and drill into any one of them, all from a browser instead of `tail -f` on a log file.
 
 panoptes is a service that can be used by:
 - 🧬 Data scientists, bioinformaticians, etc. that want to have a general overview of the progress of their pipelines and the status of their jobs
 - 🖥️ Administrations that want to monitor their servers
 - 🌐 Web developers that want to integrate the service in bigger web applications
 
-**Note:** panoptes currently supports workflows written in [snakemake](https://snakemake.readthedocs.io/en/stable/).
+**Supported workflow engines:**
+- 🐍 [Snakemake](https://snakemake.readthedocs.io/en/stable/), through the panoptes logger plugin (Snakemake 9) or `--wms-monitor` (older versions) — see [Snakemake 9 support](#snakemake-9-support)
+- 🌊 [Nextflow](https://www.nextflow.io/), through its `nf-weblog` plugin — see [Nextflow support](#nextflow-support)
+
+Runs of both engines can be monitored side by side on the same panoptes server.
 
 > ⚠️ **Snakemake 9 users:** the legacy `--wms-monitor` flag was removed upstream.
 > Monitoring is now delivered via a logger plugin — see
@@ -27,6 +31,7 @@ panoptes is a service that can be used by:
   - 🐳 [Containers](#containers)
 - 🧪 [Run an example workflow](#run-an-example-workflow)
 - 🐍 [Snakemake 9 support](#snakemake-9-support)
+- 🌊 [Nextflow support](#nextflow-support)
 - 🚦 [Workflow statuses](#workflow-statuses)
 - 🔌 [panoptes API](#panoptes-api)
 - 🤝 [Contribute](#contribute)
@@ -41,9 +46,15 @@ no Python environment to set up:
 docker run -p 5000:5000 ghcr.io/panoptes-organization/panoptes:latest
 ```
 
+> 🍎 **On macOS**, port 5000 is usually taken by the AirPlay Receiver, and
+> http://127.0.0.1:5000 then shows an AirPlay `403` page instead of panoptes.
+> Map another port instead, e.g. `docker run -p 5001:5000 ...`, and use
+> `5001` in the addresses below.
+
 Then open http://127.0.0.1:5000. From here, point a Snakemake 9 workflow at it
-with `--logger panoptes` (see [Snakemake 9 support](#snakemake-9-support)) to
-watch a real run come in.
+with `--logger panoptes` (see [Snakemake 9 support](#snakemake-9-support)), or
+a Nextflow run with its weblog plugin (see [Nextflow support](#nextflow-support)),
+to watch a real run come in.
 
 Prefer conda or pip instead? See [Installation](#installation) below for a
 persistent, non-throwaway setup.
@@ -120,6 +131,9 @@ Because `0.0.0.0` means every interface, the server is reachable from other mach
 panoptes --ip 127.0.0.1
 ```
 
+To use another port, pass `--port` (e.g. `panoptes --port 5001`); on macOS,
+port 5000 is usually taken by the AirPlay Receiver.
+
 The running version is shown in the web UI under **About** (and is available programmatically as `panoptes.__version__`).
 
 Environment variables:
@@ -127,7 +141,14 @@ Environment variables:
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PANOPTES_DB_URL` | `sqlite:///.panoptes.db` | Database URL — any SQLAlchemy-supported database; see [Using PostgreSQL](#using-postgresql-or-another-sqlalchemy-supported-database). |
-| `PANOPTES_STALE_HOURS` | `48` | Hours without any event before a `Running` workflow is marked `Stale` (e.g. its snakemake process was killed and never reported back). Set to `0` to disable. A `Stale` workflow flips back to `Running` if events resume, and can be deleted directly. |
+| `PANOPTES_STALE_HOURS` | `48` | Hours without any event before a `Running` workflow is marked `Stale` (e.g. its Snakemake or Nextflow process was killed and never reported back). Set to `0` to disable. A `Stale` workflow flips back to `Running` if events resume, and can be deleted directly. |
+
+#### Upgrading from 1.x
+
+No manual steps are needed: on startup panoptes adds what 2.0 needs to an
+existing database, and existing workflows are shown as Snakemake runs. On
+PostgreSQL, the free-text job columns are also widened to `TEXT`, so long rule
+names, file lists and shell commands are no longer rejected.
 
 #### Using PostgreSQL (or another SQLAlchemy-supported database)
 
@@ -186,10 +207,25 @@ docker pull quay.io/biocontainers/panoptes-ui:<tag>
 Then run the container with:
 
 ```bash
-docker run -p 5000:5000 -it <image-id> panoptes
+docker run -p 5000:5000 -it quay.io/biocontainers/panoptes-ui:<tag> panoptes
 ```
 
-> Note: In this case the database is stored within the docker image, so every time you restart the server the database will be empty. You would need to mount the volumes to make the database persistent.
+On Apple Silicon Macs, Docker prints a warning that the image is built for
+`linux/amd64`: that's expected, and the image runs under emulation (add
+`--platform linux/amd64` to the command to silence it).
+
+> Note: In this case the database is stored inside the container, so every
+> time you restart the server the database will be empty. To keep it, mount a
+> folder from the host and point `PANOPTES_DB_URL` at a file in it:
+>
+> ```bash
+> docker run -p 5000:5000 -it \
+>   -v "$PWD/panoptes-data:/data" \
+>   -e PANOPTES_DB_URL='sqlite:////data/panoptes.db?check_same_thread=False' \
+>   quay.io/biocontainers/panoptes-ui:<tag> panoptes
+> ```
+>
+> Or use PostgreSQL (see [Using PostgreSQL](#using-postgresql-or-another-sqlalchemy-supported-database)).
 
 ### Docker compose
 
@@ -222,10 +258,13 @@ You can also deploy the server with singularity. To do so pull the image with si
 singularity pull docker://quay.io/biocontainers/panoptes-ui:<tag>
 ```
 
-And then we can start the server by running:
+This saves the image as `panoptes-ui_<tag>.sif`. Then start the server with:
 ```bash
-singularity exec panoptes-ui:<tag>
+singularity exec panoptes-ui_<tag>.sif panoptes
 ```
+
+Singularity runs in your current directory by default, so the database
+`.panoptes.db` is written there and kept between runs.
 
 # Run an example workflow
 
@@ -233,6 +272,13 @@ A small reference pipeline (samtools sort/index → htseq-count → merge across
 four samples) that already wires up `--logger panoptes` lives at
 [snakemake_example_workflow](https://github.com/panoptes-organization/snakemake_example_workflow).
 Follow the instructions there to exercise this server end-to-end.
+
+The same pipeline, on the same data, is available for Nextflow at
+[nextflow_example_workflow](https://github.com/panoptes-organization/nextflow_example_workflow),
+configured to report to panoptes through `nf-weblog`.
+
+Both examples have switches that make one job fail once and be retried, or
+fail for good, to see how panoptes shows retried and failed runs.
 
 # Snakemake 9 support
 
@@ -339,18 +385,95 @@ Requires `snakemake>=9` and `snakemake-logger-plugin-panoptes` (see above) in
 the same environment. Everything else (workflow registration, per-job events,
 end-of-run success reporting) behaves exactly as with the CLI flags.
 
+# Nextflow support
+
+Nextflow reports a run to an HTTP endpoint through its
+[`nf-weblog`](https://github.com/nextflow-io/nf-weblog) plugin, which Nextflow
+fetches by itself, so there is nothing to install on the Nextflow side: point
+the plugin at panoptes'
+`/nextflow/weblog` endpoint in your `nextflow.config`:
+
+```groovy
+plugins {
+  id 'nf-weblog'
+}
+
+weblog {
+  enabled = true
+  url = 'http://127.0.0.1:5000/nextflow/weblog'
+  includeCached = true
+}
+```
+
+and run your pipeline as usual:
+
+```bash
+nextflow run main.nf
+```
+
+The settings can also live in a
+separate file passed with `nextflow run main.nf -c panoptes.config`, which
+leaves the pipeline's own configuration untouched. On Nextflow versions that
+still have the `-with-weblog` command-line option, the plugin configuration can
+be replaced by `nextflow run main.nf -with-weblog http://127.0.0.1:5000/nextflow/weblog`.
+
+To try it with a ready-made pipeline, use
+[nextflow_example_workflow](https://github.com/panoptes-organization/nextflow_example_workflow),
+which is already configured this way.
+
+### How a Nextflow run appears in panoptes
+
+- **Workflow:** each run appears under its Nextflow run name (e.g.
+  `happy_euler`), labelled *Nextflow* in the **Engine** column. Renaming it in
+  panoptes does not affect how later events are matched to it.
+- **Jobs:** every task is a job. Tasks are grouped by process in the
+  per-process progress breakdown, and a job's page shows the task name, tag,
+  hash, attempt, the path of its `.command.log` and its script.
+- **Progress:** Nextflow discovers tasks as the run goes, so the job counts
+  reflect the tasks submitted so far rather than a fixed total.
+- **Completion:** the workflow becomes `Done` when Nextflow reports that the
+  run succeeded, and `Error` when it reports that the run failed (including a
+  run interrupted with Ctrl+C).
+- **Failed tasks:** a failed task is shown as an `Error` job, but it fails the
+  workflow only if the run itself fails: with `errorStrategy 'retry'` or
+  `'ignore'` the run carries on, and each retry appears as a job of its own.
+  Failed attempts of a run that succeeds don't count towards its progress.
+
+### Resumed runs
+
+A run restarted with `-resume` keeps its Nextflow session, and panoptes
+tracks it under the same workflow entry, reset to a clean state, as long as
+the previous run is finished (`Done`, `Error`, `Cancelled` or `Stale`). The
+entry keeps its name. If the previous run still shows `Running`, its history
+is kept and the resumed run gets an entry of its own, as with
+[Snakemake re-runs](#re-runs-under-a-stable-id).
+
+Tasks that `-resume` skips are reported because of `includeCached = true` in
+the `weblog` block above, and appear as `Done` jobs; without it, they are left
+out of the resumed run.
+
+### Notes
+
+- Cancelling a Nextflow workflow in panoptes marks it `Cancelled` so it can be
+  deleted, but it does not stop the Nextflow process.
+- panoptes does not check the plugin's optional `basicToken` setting. If the
+  server is reachable by others, keep it on a trusted network or behind an
+  authenticating reverse proxy.
+- If panoptes is restarted during a run, the run carries on in panoptes with
+  its next event; events sent while panoptes was down are not recorded.
+
 # Workflow statuses
 
 | Status | Meaning |
 | --- | --- |
 | 🔵 `Running` | The workflow is registered and events are arriving. |
-| ✅ `Done` | All jobs finished (`done == total`), or the plugin reported end-of-run success (e.g. `--until` runs). |
-| ❌ `Error` | A job or the workflow reported an error. |
+| ✅ `Done` | Snakemake: all jobs finished (`done == total`), or the plugin reported end-of-run success (e.g. `--until` runs). Nextflow: the run reported success. |
+| ❌ `Error` | Snakemake: a job or the workflow reported an error. Nextflow: the run reported failure. |
 | 🚫 `Cancelled` | Explicitly cancelled via `POST /api/workflow/<id>/cancel`. |
-| 💤 `Stale` | No events for more than `PANOPTES_STALE_HOURS` (default 48h) — the snakemake process was probably killed. Reverts to `Running` if events resume. |
+| 💤 `Stale` | No events for more than `PANOPTES_STALE_HOURS` (default 48h) — the Snakemake or Nextflow process was probably killed. Reverts to `Running` if events resume. |
 | ⚪ `No Execution` | Snakemake reported there was nothing to be done. |
 
-The web pages poll the JSON API every few seconds and refresh automatically when the data changes, so a dashboard left open tracks running workflows without manual reloads. A workflow page also shows a **per-rule progress breakdown** below the overall progress bar, so a run with hundreds of jobs but few rules stays legible at a glance.
+The web pages poll the JSON API every few seconds and refresh automatically when the data changes, so a dashboard left open tracks running workflows without manual reloads. A workflow page also shows a **per-rule progress breakdown** (per process, for Nextflow) below the overall progress bar, so a run with hundreds of jobs but few rules stays legible at a glance.
 
 # panoptes API
 
@@ -368,7 +491,9 @@ Endpoint | Method | Description
 `/api/workflow/<workflow-id>` | `DELETE` | Delete a workflow. A workflow that is still `Running` is protected and returns `403`; cancel it first via the endpoint above.
 `/api/workflows/all` | `DELETE` | Clean up database (deletes all workflows, including running ones)
 
-To communicate with panoptes the following endpoints are used by snakemake:
+Workflows and jobs carry an `engine` field: `snakemake` or `nextflow`.
+
+The following endpoints are used by Snakemake (through the logger plugin, or `--wms-monitor`):
 
 Endpoint | Method | Description 
 -- | -- | --
@@ -376,13 +501,19 @@ Endpoint | Method | Description
 `/create_workflow` | `GET` | Get a unique id/name str(uuid.uuid4()) for each workflow
 `/update_workflow_status` | `POST` | Panoptes receives a dictionary from snakemake that contains: <br> - A log message dictionary (JSON-encoded) <br> - The current timestamp <br> - The unique id/name of the workflow. <br> (e.g. `{'msg': json.dumps(message), 'timestamp': time.asctime(), 'id': id}`)
 
+The following endpoint is used by Nextflow (through the `nf-weblog` plugin):
+
+Endpoint | Method | Description
+-- | -- | --
+`/nextflow/weblog` | `POST` | Receives one weblog event (a JSON object) per request. The workflow is registered by its first event; no separate registration call is needed.
+
 # Contribute
 
 Please see the [Contributing instructions](CONTRIBUTING.md).
 
 ## CI server
 
-Changes on master (and pull requests against it) trigger a [GitHub Actions](https://github.com/panoptes-organization/panoptes/actions) build that runs the test suite and a live end-to-end run of the example workflow.
+Changes on master (and pull requests against it) trigger a [GitHub Actions](https://github.com/panoptes-organization/panoptes/actions) build that runs the test suite and live end-to-end runs of the Snakemake and Nextflow example workflows (a successful, a retried and a failing run of each).
 
 # Contact
 
