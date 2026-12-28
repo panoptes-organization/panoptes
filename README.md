@@ -247,10 +247,12 @@ four samples) that already wires up `--logger panoptes` lives at
 [snakemake_example_workflow](https://github.com/panoptes-organization/snakemake_example_workflow).
 Follow the instructions there to exercise this server end-to-end.
 
-For Nextflow, [`panoptes/tests/fixtures/nextflow`](panoptes/tests/fixtures/nextflow)
-holds a three-sample toy pipeline (`main.nf`) and a `nextflow.config` that
-reports to a local panoptes; one of its tasks fails once and is retried, so a
-single run shows most of what panoptes displays.
+The same pipeline, on the same data, is available for Nextflow at
+[nextflow_example_workflow](https://github.com/panoptes-organization/nextflow_example_workflow),
+configured to report to panoptes through `nf-weblog`.
+
+Both examples have switches that make one job fail once and be retried, or
+fail for good, to see how panoptes shows retried and failed runs.
 
 # Snakemake 9 support
 
@@ -479,7 +481,7 @@ Please see the [Contributing instructions](CONTRIBUTING.md).
 
 ## CI server
 
-Changes on master (and pull requests against it) trigger a [GitHub Actions](https://github.com/panoptes-organization/panoptes/actions) build that runs the test suite and a live end-to-end run of the example workflow.
+Changes on master (and pull requests against it) trigger a [GitHub Actions](https://github.com/panoptes-organization/panoptes/actions) build that runs the test suite and live end-to-end runs of the Snakemake and Nextflow example workflows (a successful, a retried and a failing run of each).
 
 # Contact
 

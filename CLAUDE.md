@@ -18,12 +18,12 @@ gunicorn --bind :5000 panoptes.app:app   # production WSGI entrypoint
 ```
 
 - **Isolated DB:** set `PANOPTES_DB_URL` (e.g. `sqlite:///./scratch.db?check_same_thread=False`) before starting the server or running scripts, to avoid touching the default `.panoptes.db`. PostgreSQL is supported too (`postgresql+psycopg2://...`, driver via `pip install '.[postgres]'`); setting `PANOPTES_TEST_DB_URL` makes the test suite run against that URL instead of its throwaway SQLite file — CI uses this to test against a real PostgreSQL.
-- **e2e tests** (`panoptes/tests/e2e_test.py`, marked `@pytest.mark.e2e`) spin up a real server subprocess and run Snakemake through the logger plugin. The Snakemake one auto-skips unless both `snakemake>=9` and `snakemake-logger-plugin-panoptes` are importable; the Nextflow one (runs `tests/fixtures/nextflow/main.nf` through `nf-weblog`) auto-skips unless `nextflow` (and Java) is on `PATH`, and has its own CI job (`test-nextflow`, pinned via `NXF_VER`). Run explicitly with `pytest panoptes/tests/e2e_test.py -m e2e`.
+- **e2e tests** (`panoptes/tests/e2e_test.py`, marked `@pytest.mark.e2e`) spin up a real server subprocess and run Snakemake through the logger plugin. The Snakemake one auto-skips unless both `snakemake>=9` and `snakemake-logger-plugin-panoptes` are importable; the Nextflow one (runs `tests/fixtures/nextflow/main.nf` through `nf-weblog`) auto-skips unless `nextflow` (and Java) is on `PATH`, and has its own CI job (`test-nextflow`, pinned via `NXF_VER`). Run explicitly with `pytest panoptes/tests/e2e_test.py -m e2e`. Separately, the `example-workflow` and `example-workflow-nextflow` CI jobs run the two sibling example workflows against a live server (normal, `simulate_retry` and `simulate_failure` runs) and check what panoptes recorded.
 - On macOS, port 5000 is often taken by the AirPlay Receiver; use another port.
 
 ## Architecture
 
-**The integration boundary is the key thing to understand.** Snakemake 9 removed the old `--wms-monitor` flag. Monitoring now flows through a **separate** logger plugin repo, `snakemake-logger-plugin-panoptes`, which the user typically has cloned alongside this repo (`../snakemake-logger-plugin-panoptes`, example workflow at `../snakemake_example_workflow`). The plugin:
+**The integration boundary is the key thing to understand.** Snakemake 9 removed the old `--wms-monitor` flag. Monitoring now flows through a **separate** logger plugin repo, `snakemake-logger-plugin-panoptes`, which the user typically has cloned alongside this repo (`../snakemake-logger-plugin-panoptes`, example workflows at `../snakemake_example_workflow` and `../nextflow_example_workflow`). The plugin:
 1. calls `GET /create_workflow` (optionally `?workflow_id=<stable-id>`) once to register a workflow, then
 2. translates Snakemake `LogEvent`s into JSON and `POST`s them to `/update_workflow_status`.
 
@@ -55,13 +55,14 @@ Because event semantics are split across two repos, **changes to how events are 
 
 ## Sibling repos
 
-All three are under the `panoptes-organization` GitHub org and are typically cloned next to each other (`~/Desktop/` in this environment):
+All four are under the `panoptes-organization` GitHub org and are typically cloned next to each other (`~/Documents/` in this environment):
 
 | Path | Repo | Default branch | Role |
 | --- | --- | --- | --- |
 | `.` (`../panoptes`) | `panoptes` | `master` | this server (`panoptes-ui`) |
 | `../snakemake-logger-plugin-panoptes` | `snakemake-logger-plugin-panoptes` | `main` | Snakemake 9 logger plugin that emits events to this server; `src/.../log_handler.py` is where `LogEvent`s are translated |
-| `../snakemake_example_workflow` | `snakemake_example_workflow` | — | a small conda-based reference pipeline wired up with `--logger panoptes`, used for manual/e2e verification (`bash run_local.sh`) |
+| `../snakemake_example_workflow` | `snakemake_example_workflow` | `master` | a small conda-based reference pipeline wired up with `--logger panoptes`, used for manual/e2e verification (`bash run_local.sh`) |
+| `../nextflow_example_workflow` | `nextflow_example_workflow` | `main` | the same pipeline for Nextflow, reporting through `nf-weblog` (configured in its `nextflow.config`); also `bash run_local.sh` |
 
 When changing event ingestion, check whether the plugin's `log_handler.py` also needs updating, and release the two together.
 
