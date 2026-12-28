@@ -170,18 +170,49 @@ jobs:
         working-directory: example_workflow
         run: bash run_local.sh
 
-      - name: Verify panoptes captured the run
+      - name: Run it with a retried job (simulate_retry)
+        working-directory: example_workflow
+        run: bash run_local.sh --forceall --config simulate_retry=True
+
+      - name: Run it with a failing job (simulate_failure)
+        working-directory: example_workflow
         run: |
-          curl -sS http://127.0.0.1:5000/api/workflows | tee workflows.json
-          python -c "
+          if bash run_local.sh --forceall --config simulate_failure=True; then
+            echo "expected the run to fail"; exit 1
+          fi
+
+      - name: Verify panoptes captured the runs
+        run: |
+          python - <<'PY'
           import json
-          data = json.load(open('workflows.json'))
-          assert data['count'] == 1, data
-          wf = data['workflows'][0]
-          assert wf['status'] == 'Done', wf
-          assert wf['jobs_done'] == wf['jobs_total'] > 0, wf
-          print('panoptes recorded workflow OK')
-          "
+          import urllib.request
+
+          def get(path):
+              with urllib.request.urlopen('http://127.0.0.1:5000' + path) as r:
+                  return json.load(r)
+
+          data = get('/api/workflows')
+          print(json.dumps(data, indent=2))
+          wfs = sorted(data['workflows'], key=lambda w: w['id'])
+          assert data['count'] == 3, data
+          assert all(w['engine'] == 'snakemake' for w in wfs), wfs
+          ok, retry, failed = wfs
+
+          # normal run: all 14 jobs done
+          assert ok['status'] == 'Done' and ok['jobs_done'] == ok['jobs_total'] == 14, ok
+
+          # retried job: Snakemake restarts the same job, so the run still
+          # ends Done with 14/14 and the job is not duplicated
+          assert retry['status'] == 'Done' and retry['jobs_done'] == retry['jobs_total'] == 14, retry
+          assert len(get('/api/workflow/%d/jobs' % retry['id'])['jobs']) == 14
+
+          # failing job: the run ends as Error, with that job marked Error
+          assert failed['status'] == 'Error', failed
+          jobs = get('/api/workflow/%d/jobs' % failed['id'])['jobs']
+          assert [(j['name'], j['status']) for j in jobs].count(('HTSeq_count', 'Error')) == 1, jobs
+
+          print('panoptes recorded the Snakemake runs OK')
+          PY
 
       - name: Upload panoptes log on failure
         if: failure()
