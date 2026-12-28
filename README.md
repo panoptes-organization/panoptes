@@ -207,10 +207,25 @@ docker pull quay.io/biocontainers/panoptes-ui:<tag>
 Then run the container with:
 
 ```bash
-docker run -p 5000:5000 -it <image-id> panoptes
+docker run -p 5000:5000 -it quay.io/biocontainers/panoptes-ui:<tag> panoptes
 ```
 
-> Note: In this case the database is stored within the docker image, so every time you restart the server the database will be empty. You would need to mount the volumes to make the database persistent.
+On Apple Silicon Macs, Docker prints a warning that the image is built for
+`linux/amd64`: that's expected, and the image runs under emulation (add
+`--platform linux/amd64` to the command to silence it).
+
+> Note: In this case the database is stored inside the container, so every
+> time you restart the server the database will be empty. To keep it, mount a
+> folder from the host and point `PANOPTES_DB_URL` at a file in it:
+>
+> ```bash
+> docker run -p 5000:5000 -it \
+>   -v "$PWD/panoptes-data:/data" \
+>   -e PANOPTES_DB_URL='sqlite:////data/panoptes.db?check_same_thread=False' \
+>   quay.io/biocontainers/panoptes-ui:<tag> panoptes
+> ```
+>
+> Or use PostgreSQL (see [Using PostgreSQL](#using-postgresql-or-another-sqlalchemy-supported-database)).
 
 ### Docker compose
 
@@ -243,10 +258,13 @@ You can also deploy the server with singularity. To do so pull the image with si
 singularity pull docker://quay.io/biocontainers/panoptes-ui:<tag>
 ```
 
-And then we can start the server by running:
+This saves the image as `panoptes-ui_<tag>.sif`. Then start the server with:
 ```bash
-singularity exec panoptes-ui:<tag>
+singularity exec panoptes-ui_<tag>.sif panoptes
 ```
+
+Singularity runs in your current directory by default, so the database
+`.panoptes.db` is written there and kept between runs.
 
 # Run an example workflow
 
